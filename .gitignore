@@ -3,12 +3,6 @@ dist
 .DS_Store
 *.log
 
-# Licensed asset packs cannot be redistributed — Tiny Swords (Pixel Frog +
-# Hdisa fork) permits commercial use but not redistribution of the raw
-# PNGs. See README.md § "Assets" for the on-disk layout required at run
-# time. Keep this directory local-only.
-public/assets/
-
 # Dev debug screenshots used while iterating on the tilemap. Not part of
 # the production bundle.
 public/debug/

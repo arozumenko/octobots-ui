@@ -1,0 +1,1004 @@
+/* Layout: full-window Phaser canvas; fixed right-side DOM panel.
+   Canvas is sized to (window.innerWidth - panel width) in main.ts. */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #1a1208;
+  color: #e0d7c5;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overflow: hidden;
+}
+
+#game {
+  position: absolute;
+  inset: 0;
+}
+
+#game canvas {
+  display: block;
+}
+
+/* Two independent floating components. They share a SessionStore but no
+   parent — each gets its own absolute position so the chat can grow
+   wider without dragging the heroes drawer with it. */
+#heroes-panel,
+#chat-panel {
+  position: absolute;
+  right: 10px;
+  font-size: 13px;
+  overflow: hidden;
+  z-index: 5;
+}
+
+#heroes-panel {
+  top: 10px;
+  width: 360px;
+  /* Cards float over the map — heroes-panel itself is just a transparent
+     positioning shell. */
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  display: flex;
+  flex-direction: column;
+}
+
+#chat-panel {
+  /* `top` is set dynamically in panel.ts to sit just below #heroes-panel. */
+  bottom: 10px;
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Drag handle on the left edge of #chat-panel — grab and pull left to
+   widen, right to shrink. Sits a few pixels outside the visible chat
+   bg so it doesn't crowd the chat header text. */
+.panel-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 20;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+.panel-resizer:hover,
+.panel-resizer.dragging {
+  background: rgba(212, 175, 55, 0.45);
+}
+
+/* A frame is one stand-alone MMO-style window — translucent panel with its
+   own border + drop-shadow. Applied to #chat-panel (and any future
+   frames); #heroes-panel overrides the visual chrome to stay transparent. */
+.frame {
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(12, 8, 4, 0.62) 0%,
+      rgba(12, 8, 4, 0.55) 100%
+    );
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  border-radius: 6px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  overflow: hidden;
+  min-height: 0;
+}
+/* OCTOBOTS title sits on the right side of its own header. */
+.frame-heroes .frame-header {
+  flex-direction: row-reverse;
+  border-bottom: none;
+}
+
+.frame-header {
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.22);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.frame-header h1,
+.frame-header h2 {
+  margin: 0;
+  font-family: "Cinzel", serif;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff7d8;
+  text-shadow: 1px 1px 0 #2a1d0e, 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+
+.chat-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-target {
+  font-family: "Cinzel", serif;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8a7659;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6);
+}
+.chat-target.active {
+  color: var(--chat-sender-color, #ffd968);
+}
+
+.chat-clear {
+  appearance: none;
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  background: rgba(0, 0, 0, 0.4);
+  color: #ffd968;
+  width: 18px;
+  height: 18px;
+  /* Flex-centred so the glyph sits on the geometric centre regardless of
+     the font's vertical metrics. line-height + padding-top tweaks always
+     drift on a different font/zoom. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 50%;
+  padding: 0 0 1px 0;
+  cursor: pointer;
+  font-family: inherit;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.7);
+}
+.chat-clear:hover  { background: rgba(212, 175, 55, 0.25); }
+.chat-clear:active { transform: translateY(1px); }
+.chat-clear[hidden] { display: none; }
+
+
+.role-list {
+  padding: 8px 10px;
+  overflow-y: auto;
+  flex: 0 1 auto;
+  max-height: 40vh;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Faction-tinted colors mapped to PALETTE in heroAvatar.ts. Used as the
+   highlight tint and the chat-name color in Recent. */
+:root {
+  --faction-blue:   #7ec0ff;
+  --faction-red:    #ff8a72;
+  --faction-yellow: #ffd968;
+  --faction-purple: #c89cff;
+  --faction-black:  #c9bfa5;
+}
+
+/* Hero card — big circular portrait on the right with a thick gold ring,
+   role name as a large Cinzel-serif label on the left, and a colored
+   status pill below the name (orange "in Progress" / muted "idle"). */
+.hero-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 48px;
+  grid-template-areas: "info portrait";
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 6px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  transition: filter 0.12s ease, transform 0.08s ease;
+}
+.hero-card:hover { filter: brightness(1.08); }
+.hero-card:active { transform: translateY(1px); }
+
+.hero-card-info {
+  grid-area: info;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  min-width: 0;
+}
+
+.hero-card-name {
+  font-family: "Cinzel", serif;
+  font-weight: 700;
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #f7ecd2;
+  text-shadow:
+    1px 1px 0 #000,
+    -1px 1px 0 #000,
+    1px -1px 0 #000,
+    0 0 6px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.hero-card-pill {
+  font-family: "Cinzel", serif;
+  font-weight: 600;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  color: #fff5d8;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 1px 2px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+}
+.hero-card-pill.pill-idle {
+  background: linear-gradient(to bottom, #5a4a30, #3a2e1f);
+  color: #d8c8a8;
+}
+.hero-card-pill.pill-working {
+  background: linear-gradient(to bottom, #ffa64d, #e67a1f);
+  color: #ffffff;
+  text-shadow: 1px 1px 0 rgba(120, 50, 10, 0.8);
+}
+
+.hero-card-portrait {
+  grid-area: portrait;
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #3a2e1f 0%, #1a1208 95%);
+  /* Faction-tinted ring + crisp dark outline so the portrait pops against
+     busy map tiles. Selected card swaps in a gold glow. */
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.7),
+    0 0 0 2px var(--hero-color, #d4af37),
+    0 0 0 3px rgba(0, 0, 0, 0.6),
+    1px 2px 4px rgba(0, 0, 0, 0.55);
+}
+.hero-card.selected .hero-card-portrait {
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.7),
+    0 0 0 2px #ffd968,
+    0 0 0 3px rgba(0, 0, 0, 0.6),
+    0 0 8px 3px rgba(255, 217, 104, 0.6);
+}
+
+.hero-card-avatar {
+  /* Avatars_NN.png are 256×256. Numbers below scale + offset the img so the
+     face (source ~128,105) centers within the 48px circular portrait. */
+  position: absolute;
+  width: 80px;
+  height: 80px;
+  top: -9px;
+  left: -16px;
+  image-rendering: pixelated;
+  user-select: none;
+  pointer-events: none;
+}
+
+
+/* WoW-style chat log. Container has a fade-out at the top so the oldest
+   lines dissolve into the panel background instead of cutting off hard. */
+.recent-tasks {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 4px 6px 4px 10px;
+}
+.recent-tasks ul {
+  list-style: none;
+  padding: 4px 2px 4px 0;
+  margin: 0;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Soft fade on the top edge — masks scroll edge. */
+  mask-image: linear-gradient(to bottom,
+    transparent 0,
+    #000 24px,
+    #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom,
+    transparent 0,
+    #000 24px,
+    #000 100%);
+  /* Slim, themed scrollbar. */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 175, 55, 0.35) transparent;
+}
+.recent-tasks ul::-webkit-scrollbar {
+  width: 6px;
+}
+.recent-tasks ul::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 55, 0.35);
+  border-radius: 3px;
+}
+
+.chat-line {
+  display: block;
+  padding: 1px 4px;
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f3ecd6;
+  /* Heavy multi-layer shadow keeps text legible on any tile underneath. */
+  text-shadow:
+    1px 1px 0 #000,
+    -1px 1px 0 #000,
+    1px -1px 0 #000,
+    -1px -1px 0 #000,
+    0 0 4px rgba(0, 0, 0, 0.75);
+  word-break: break-word;
+  border: none;
+}
+.chat-line + .chat-line { margin-top: 1px; }
+
+.chat-time {
+  color: #c0a060;
+  opacity: 0.85;
+  margin-right: 4px;
+  font-size: 11px;
+}
+
+.chat-sender {
+  font-weight: 700;
+  color: var(--chat-sender-color, #fff5d8);
+  margin-right: 4px;
+}
+
+.chat-from {
+  font-style: italic;
+  opacity: 0.75;
+  color: #d8c8a8;
+  margin-right: 4px;
+}
+
+.chat-text {
+  color: #f3ecd6;
+}
+
+.chat-status-abandoned .chat-text { color: #ffb3a8; opacity: 0.8; }
+.chat-status-pending   .chat-text { color: #cfe2ff; }
+
+.chat-tag {
+  font-family: "Cinzel", serif;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 6px;
+  margin-left: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  text-shadow: 1px 1px 0 #000;
+}
+.chat-tag-pending    { color: #cfe2ff; background: rgba(40, 80, 140, 0.65); }
+.chat-tag-processing { color: #ffd968; background: rgba(120, 90, 20, 0.65); }
+.chat-tag-abandoned  { color: #ffb3a8; background: rgba(120, 40, 30, 0.65); }
+
+.send-form {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid rgba(212, 175, 55, 0.22);
+  background: rgba(0, 0, 0, 0.25);
+}
+.send-form input {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid #3a2e1f;
+  border-radius: 4px;
+  color: #e0d7c5;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: inherit;
+}
+.send-form input:focus {
+  outline: none;
+  border-color: #d4af37;
+}
+.send-form button {
+  background: #3a2e1f;
+  border: 1px solid #4a3a25;
+  border-radius: 4px;
+  color: #d4af37;
+  padding: 8px 14px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.send-form button:hover { background: #4a3a25; }
+.send-form button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.empty-state {
+  padding: 30px 20px;
+  text-align: center;
+  color: #6b5a40;
+  flex: 1 1 auto;
+}
+.empty-state p { margin: 4px 0; }
+.empty-hint { font-size: 11px; color: #4a3a25; }
+
+/* ─── Building modal (Tiny Swords wood-table style) ──────────────────── */
+
+.building-modal {
+  position: absolute;
+  /* Modal lives in the space LEFT of the chat panel. `--chat-width` is
+     set in panel.ts (defaults to 360px). The `+ 20px` is a breathing gap
+     so the wooden frame edge doesn't kiss the chat border. */
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: calc(var(--chat-width, 360px) + 20px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;            /* let panning under the modal still work… */
+}
+.building-modal[hidden] { display: none; }
+
+.building-modal-card {
+  pointer-events: auto;
+  position: relative;
+  margin-bottom: 32px;
+  /* CSS variables set by buildingModal.ts when it generates the tile grid.
+     Default: 10 cols × 8 rows = 640×512 px (landscape). */
+  display: grid;
+  grid-template-columns: repeat(var(--frame-cols, 10), 64px);
+  grid-template-rows: repeat(var(--frame-rows, 8), 64px);
+  width: calc(var(--frame-cols, 10) * 64px);
+  height: calc(var(--frame-rows, 8) * 64px);
+  color: #f5e7c3;
+  font-family: "Cinzel", serif;
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.frame-tile {
+  image-rendering: pixelated;
+  background-repeat: no-repeat;
+  background-image: url("/assets/tinyswords/ui/wood-table.png");
+  background-size: 448px 448px;     /* natural size of the source sheet */
+  /* background-position is set inline per cell to show the right 64×64
+     piece of the source — see buildingModal.ts buildWoodFrame(). */
+}
+
+/* Inner content sits over the table surface — that's rows 1..M-2 and
+   cols 1..N-2 (everything except the very outer caps). The Y=1 and Y=M-2
+   accent rows are still wood-surface tiles in the source, so content can
+   safely overlay them. */
+.building-modal-inner {
+  grid-row: 2 / -2;
+  grid-column: 2 / -2;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 14px 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.building-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: none;
+  padding: 0 0 12px;
+  margin-bottom: 12px;
+  background: transparent;
+}
+
+.building-modal-header h2 {
+  margin: 0;
+  font-family: "Cinzel", serif;
+  font-weight: 700;
+  font-size: 24px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #fff7d8;
+  text-shadow:
+    2px 2px 0 #2a1d0e,
+    0 0 8px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+}
+
+/* Close button = native 64×64 Tiny tiny-red.png — the small/big buttons
+   have ~17–19 px of transparent padding around the visible art, which
+   makes stretched versions look like a tiny dot in a giant box. The Tiny
+   size is meant to be used at its native pixel dimensions. */
+.building-modal-close {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  background: transparent;
+  background-image: url("/assets/tinyswords/ui/buttons/tiny-red.png");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  border: none;
+  color: #fff5d8;
+  font-family: "Cinzel", serif;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 0 3px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-shadow: 1px 1px 0 #2a1d0e;
+}
+.building-modal-close:active { transform: translateY(1px); }
+
+.building-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px 4px;
+  color: #f5e7c3;
+  font-family: "Cinzel", serif;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-shadow: 1px 1px 0 rgba(20, 14, 6, 0.7);
+}
+.building-modal-body p { margin: 6px 0; }
+.building-modal-body .loading,
+.building-modal-body .empty {
+  font-family: "Cinzel", serif;
+  font-weight: 500;
+  font-size: 17px;
+  color: #ffffff;
+  text-shadow:
+    1px 1px 0 #4a3a25,
+    2px 2px 0 rgba(0, 0, 0, 0.45);
+  margin: 6px 0;
+}
+.building-modal-body .error {
+  font-family: "Cinzel", serif;
+  font-weight: 600;
+  font-size: 17px;
+  color: #ffe0d0;
+  text-shadow: 1px 1px 0 #5a201a, 2px 2px 0 rgba(0, 0, 0, 0.45);
+  margin: 6px 0;
+}
+
+.building-modal-body ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.building-modal-body li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(60, 40, 18, 0.5);
+  background: rgba(0, 0, 0, 0.22);
+  border-radius: 3px;
+  margin-bottom: 4px;
+}
+.building-modal-body li strong {
+  font-family: "Cinzel", serif;
+  font-weight: 700;
+  font-size: 15px;
+  color: #ffe8b3;
+  flex: 0 0 140px;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6);
+}
+.building-modal-body li span {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+  color: #e4d3a0;
+}
+
+/* Worker / role rows — same wood-tinted card but vertically centered so
+   the 40px avatar lines up with the role label. */
+.building-modal-body ul.worker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.building-modal-body ul.worker-list li {
+  align-items: center;
+  padding: 4px 10px 4px 6px;
+}
+/* Force the same white-with-shadow Cinzel look on label + value so the
+   worker rows read as part of the same panel style as the .hint lead. */
+.building-modal-body ul.worker-list li strong,
+.building-modal-body ul.health-list li strong {
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4a3a25, 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+.building-modal-body ul.worker-list li span,
+.building-modal-body ul.health-list li span {
+  font-family: "Cinzel", serif;
+  font-weight: 500;
+  font-size: 14px;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4a3a25, 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+/* Keep <code> inside spans / paragraphs readable on top of the wood. */
+.building-modal-body ul.worker-list li span code,
+.building-modal-body ul.health-list li span code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+}
+.building-modal-body .worker-avatar {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  image-rendering: pixelated;
+  image-rendering: -moz-crisp-edges;
+  -ms-interpolation-mode: nearest-neighbor;
+  user-select: none;
+  pointer-events: none;
+}
+.building-modal-body ul.worker-list-dim li {
+  opacity: 0.7;
+}
+
+/* Health rows — Tiny-Swords UI icon (40×40 pixelated) + Cinzel label
+   + value, kept compact like Status rows. */
+.building-modal-body ul.health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.building-modal-body ul.health-list li {
+  align-items: center;
+  padding: 4px 10px 4px 6px;
+}
+.building-modal-body .health-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  image-rendering: pixelated;
+  image-rendering: -moz-crisp-edges;
+  -ms-interpolation-mode: nearest-neighbor;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Task list — sender → recipient with two avatars, preview, status pill. */
+.building-modal-body ul.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.building-modal-body ul.task-list li.task-row {
+  display: grid;
+  grid-template-columns: auto auto auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 6px;
+  background: rgba(0, 0, 0, 0.22);
+  border-bottom: 1px solid rgba(60, 40, 18, 0.5);
+  border-radius: 3px;
+}
+.building-modal-body .task-from,
+.building-modal-body .task-to {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: "Cinzel", serif;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4a3a25, 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+.building-modal-body .task-from em {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 13px;
+  opacity: 0.85;
+}
+.building-modal-body .task-to strong {
+  font-weight: 700;
+  font-size: 15px;
+}
+.building-modal-body .task-arrow {
+  font-family: "Cinzel", serif;
+  font-size: 18px;
+  color: #ffe8b3;
+  text-shadow: 1px 1px 0 #4a3a25;
+}
+.building-modal-body .task-preview {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4a3a25, 2px 2px 0 rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.building-modal-body .task-status {
+  font-family: "Cinzel", serif;
+  font-weight: 700;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 3px 8px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4a3a25;
+}
+.building-modal-body .task-status-pending    { background: rgba(80, 130, 200, 0.5); }
+.building-modal-body .task-status-processing { background: rgba(212, 175,  55, 0.5); }
+.building-modal-body .task-status-done       { background: rgba( 80, 180,  80, 0.5); }
+.building-modal-body .task-status-abandoned  { background: rgba(200,  80,  60, 0.5); }
+.building-modal-body .task-notify {
+  font-style: normal;
+  font-weight: 700;
+  margin-left: 2px;
+  color: #fff7d8;
+}
+.building-modal-body .hint {
+  font-family: "Cinzel", serif;
+  font-weight: 500;
+  font-size: 17px;
+  color: #ffffff;
+  text-shadow:
+    1px 1px 0 #4a3a25,
+    2px 2px 0 rgba(0, 0, 0, 0.45);
+  margin: 6px 0 10px;
+}
+
+.building-modal-body .board-pre {
+  background: rgba(0, 0, 0, 0.35);
+  padding: 10px 14px;
+  border-radius: 4px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  color: #f1dfb3;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 36vh;
+  overflow-y: auto;
+  margin: 0;
+}
+
+/* ── Barracks role chips + form ──────────────────────────────────────
+   Buttons use the Tiny Swords blue square button as a 9-slice
+   border-image so they keep crisp pixel corners at any width. */
+.building-modal-body .role-form {
+  display: flex;
+  gap: 10px;
+  margin: 10px 0;
+  align-items: center;
+}
+.building-modal-body .role-form input {
+  flex: 1;
+  background: rgba(20, 14, 6, 0.5);
+  border: 2px solid #6a5530;
+  border-radius: 2px;
+  color: #fff5d8;
+  padding: 8px 12px;
+  font-family: "Cinzel", serif;
+  font-size: 15px;
+  font-weight: 500;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6);
+}
+.building-modal-body .role-form input:focus {
+  outline: none;
+  border-color: #d4af37;
+}
+.building-modal-body .role-form button,
+.building-modal-body .role-chips button.chip {
+  /* 9-slice on the 128×128 small button PNG. The visible button art lives
+     in roughly cols 19..109 × rows 17..111 (inside ~18×17 transparent
+     padding). Slicing 44 from each side captures that padding + the
+     button's bevel corners, leaving a stretchable centre for the label. */
+  background: none;
+  border-style: solid;
+  border-width: 22px 26px;
+  border-image-source: url("/assets/tinyswords/ui/buttons/small-blue.png");
+  border-image-slice: 44 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  padding: 0 6px;
+  margin: 0;
+  min-height: 0;
+  color: #fff5d8;
+  font-family: "Cinzel", serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-shadow: 2px 2px 0 #2a1d0e;
+  cursor: pointer;
+  line-height: 1;
+}
+.building-modal-body .role-form button:hover,
+.building-modal-body .role-chips button.chip:hover {
+  filter: brightness(1.1);
+}
+.building-modal-body .role-form button:active,
+.building-modal-body .role-chips button.chip:active {
+  border-image-source: url("/assets/tinyswords/ui/buttons/small-blue-pressed.png");
+  transform: translateY(1px);
+}
+.building-modal-body .role-chips button.chip-remove {
+  border-image-source: url("/assets/tinyswords/ui/buttons/small-red.png");
+}
+.building-modal-body .role-chips button.chip-remove:active {
+  border-image-source: url("/assets/tinyswords/ui/buttons/small-red-pressed.png");
+}
+.building-modal-body .role-chips {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.building-modal-body .role-chips li {
+  background: none;
+  border: none;
+  padding: 0;
+}
+.building-modal-body .role-result {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: #f5e7c3;
+  font-style: italic;
+  min-height: 1.4em;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6);
+}
+
+/* Wood-tinted select to match the rest of the modal. The native dropdown
+   arrow is hidden and replaced with a Cinzel chevron drawn via gradient. */
+.building-modal-body .role-form-label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: "Cinzel", serif;
+  font-weight: 500;
+  font-size: 13px;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4a3a25, 2px 2px 0 rgba(0, 0, 0, 0.45);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.building-modal-body .role-form-select,
+.building-modal-body .role-form select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-color: rgba(20, 14, 6, 0.55);
+  background-image:
+    linear-gradient(45deg, transparent 50%, #ffe8b3 50%),
+    linear-gradient(135deg, #ffe8b3 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) 50%,
+    calc(100% - 10px) 50%;
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+  border: 2px solid #6a5530;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(255, 232, 179, 0.18);
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4a3a25, 2px 2px 0 rgba(0, 0, 0, 0.45);
+  font-family: "Cinzel", serif;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 30px 6px 12px;
+  min-width: 160px;
+  cursor: pointer;
+}
+.building-modal-body .role-form-select:focus,
+.building-modal-body .role-form select:focus {
+  outline: none;
+  border-color: #d4af37;
+}
+.building-modal-body .role-form-select option,
+.building-modal-body .role-form select option {
+  background: #2a1d0e;
+  color: #ffffff;
+  font-family: "Cinzel", serif;
+}
+
+.building-modal-body .skill-summary {
+  margin: 6px 0 4px;
+  font-family: "Cinzel", serif;
+  color: #ffffff;
+  font-size: 14px;
+  text-shadow: 1px 1px 0 #4a3a25, 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+.building-modal-body .skill-summary em {
+  font-style: normal;
+  color: #ffe8b3;
+}
+
+.building-modal-body ul.skill-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.building-modal-body ul.skill-grid li {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.building-modal-body button.skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  background: rgba(20, 14, 6, 0.5);
+  border: 2px solid #6a5530;
+  border-radius: 3px;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #4a3a25, 2px 2px 0 rgba(0, 0, 0, 0.45);
+  font-family: "Cinzel", serif;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.building-modal-body button.skill-chip:hover:not(:disabled) {
+  filter: brightness(1.12);
+  border-color: #d4af37;
+}
+.building-modal-body button.skill-chip:disabled {
+  cursor: default;
+  opacity: 0.95;
+}
+.building-modal-body .skill-chip-badge {
+  flex: 0 0 18px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+.building-modal-body .skill-chip-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Attached: golden ring + check badge. Disabled (no double-attach). */
+.building-modal-body button.skill-chip-attached {
+  border-color: #d4af37;
+  background: rgba(150, 110, 30, 0.35);
+}
+.building-modal-body button.skill-chip-attached .skill-chip-badge {
+  background: #d4af37;
+  color: #2a1d0e;
+  text-shadow: none;
+}
+/* Available: dimmer until hovered. "+" badge to invite click. */
+.building-modal-body button.skill-chip-free .skill-chip-badge {
+  background: rgba(255, 232, 179, 0.18);
+  color: #ffe8b3;
+}
